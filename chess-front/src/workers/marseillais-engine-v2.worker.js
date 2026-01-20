@@ -18,7 +18,9 @@ import {
   WHITE,
   BLACK,
   setEngineDebug,
-} from './double-move-engine.js';
+  getGamePhase,
+  isEndgame,
+} from './marseillais-engine-v2.js';
 
 // ============================================================================
 // DEBUG LOGGING
@@ -37,15 +39,30 @@ log('[marseillais-engine-v2.worker] Worker initialized');
 // SKILL LEVEL -> DEPTH MAPPING
 // ============================================================================
 
-function getSearchDepth(skillLevel) {
-  // Depth = number of TURNS to look ahead
-  // Hanging piece detection handles tactical threats at leaf nodes
+function getSearchDepth(skillLevel, state = null) {
+  // Base depth = number of TURNS to look ahead
+  let baseDepth;
   switch (skillLevel) {
-    case 1: return 2;  // Easy
-    case 2: return 2;  // Medium - relies on tactical eval
-    case 3: return 3;  // Hard
-    default: return 2;
+    case 1: baseDepth = 2; break;  // Easy
+    case 2: baseDepth = 2; break;  // Medium - relies on tactical eval
+    case 3: baseDepth = 3; break;  // Hard - balanced depth for good play without timeout
+    default: baseDepth = 2;
   }
+  
+  // ENDGAME DEPTH BOOST: Only for truly minimal endgames
+  // Phase = knights/bishops count as 1, rooks as 2, queens as 4
+  // phase <= 2 means at most K+R vs K or K+minor+minor vs K
+  if (state) {
+    const phase = getGamePhase(state);
+    
+    if (phase <= 2) {
+      // Minimal endgame (K+R vs K, K+Q vs K) - can search deeper
+      return baseDepth + 1; // Depth 4 for skill 3
+    }
+    // phase > 2: no boost - still too many pieces
+  }
+  
+  return baseDepth;
 }
 
 // ============================================================================
@@ -56,8 +73,10 @@ function findBestMoveFromFen(fen, skillLevel, maxMoves = 2) {
   const state = new GameState();
   state.loadFen(fen);
   
-  const depth = getSearchDepth(skillLevel);
-  log(`[Engine] Searching at depth ${depth} (skill ${skillLevel}), maxMoves ${maxMoves}`);
+  // Pass state to getSearchDepth for endgame depth boost
+  const depth = getSearchDepth(skillLevel, state);
+  const phase = getGamePhase(state);
+  log(`[Engine] Searching at depth ${depth} (skill ${skillLevel}, phase ${phase}), maxMoves ${maxMoves}`);
   
   const turn = findBestTurn(state, depth, undefined, maxMoves);
   

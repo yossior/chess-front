@@ -41,6 +41,9 @@ export default function BoardWrapper() {
 
     // The state controlling which move is shown (null = Live)
     const [viewIndex, setViewIndex] = useState(null);
+    
+    // Track if this is a "continue" game that should NOT be saved to DB
+    const [isUnsavedGame, setIsUnsavedGame] = useState(false);
 
     const clock = useClock();
     const chess = useChessController(clock, { enableClock: mode === "friend" || isBotGameTimed, isUnbalanced, gameMode: mode });
@@ -386,6 +389,7 @@ export default function BoardWrapper() {
     // Also auto-create a game ID when first move is made in local mode
     useEffect(() => {
         if (mode !== 'local') return;
+        if (isUnsavedGame) return; // Don't save "continue" games to DB
         
         const moves = (chess.moveHistory || []).map(m => m.san);
         if (moves.length === 0) return;
@@ -405,7 +409,144 @@ export default function BoardWrapper() {
         if (currentBotGameId) {
             online.notifyBotGameMove(currentBotGameId, moves, fen);
         }
-    }, [chess.moveHistory, mode, currentBotGameId, online, playerColor, isUnbalanced]);
+    }, [chess.moveHistory, mode, currentBotGameId, online, playerColor, isUnbalanced, isUnsavedGame]);
+
+    // Hidden console function to continue game from current position (for debugging/testing)
+    // Usage: window.__continueGame('w') - continue from current board position as white (skill 3, auto depth based on phase)
+    // Usage: window.__continueGame('b', 1) - continue as black with easy bot (skill 1)
+    useEffect(() => {
+        window.__continueGame = (playAs = 'w', skill = 3, unbalanced = true) => {
+            try {
+                // Skill 0 means "use default hard difficulty"
+                const effectiveSkill = skill === 0 ? 3 : skill;
+                
+                // Get the FEN from the currently DISPLAYED position on the board
+                // This must match the logic in Board.jsx's currentFen computation
+                let targetFen;
+                if (viewIndex === null) {
+                    // Viewing live position
+                    targetFen = chess.chessPosition || chess.chessGame.fen();
+                } else if (viewIndex === -1) {
+                    // Viewing initial position
+                    targetFen = chess.initialFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+                } else {
+                    // Viewing a specific move in history
+                    targetFen = chess.moveHistory[viewIndex]?.fen || chess.chessPosition;
+                }
+                
+                // Clear any existing game state
+                setPendingGameId(null);
+                setPendingGameSettings(null);
+                joinAttemptedRef.current = null;
+                
+                // Leave any online game
+                if (online?.leaveCurrentGame) {
+                    online.leaveCurrentGame();
+                }
+                
+                // Set up as local bot game that won't save to DB
+                setShowPlayBot(false);
+                setShowPlayFriend(false);
+                setMode("local");
+                setGameOverInfo(null);
+                setFlipBoard(playAs === 'b');
+                setGameStarted(true);
+                setIsUnsavedGame(true); // Mark as unsaved game
+                setCurrentBotGameId(null); // No game ID = no DB saves
+                
+                // Reset URL
+                window.history.pushState({}, '', '/');
+                
+                // Apply settings
+                const shortColor = playAs === 'white' || playAs === 'w' ? 'w' : 'b';
+                setSkillLevel(effectiveSkill);
+                setIsUnbalanced(unbalanced);
+                setIsBotGameTimed(false);
+                setPlayerColor(shortColor);
+                
+                // Load the target position into the game
+                chess.chessGame.load(targetFen);
+                chess.setChessPosition(targetFen);
+                chess.setPlayerColor(shortColor);
+                chess.setMoveHistory([]);
+                chess.setHistoryIndex(null);
+                chess.setTurn(chess.chessGame.turn());
+                if (chess.setMovesInTurn) {
+                    chess.setMovesInTurn(0);
+                }
+                
+                console.log('[ContinueGame] Continuing from displayed position');
+                console.log('[ContinueGame] FEN:', targetFen);
+                console.log('[ContinueGame] Playing as:', shortColor);
+                console.log('[ContinueGame] Skill level:', effectiveSkill, '(depth calculated automatically based on game phase)');
+                console.log('[ContinueGame] Unbalanced:', unbalanced);
+                console.log('[ContinueGame] This game will NOT be saved to DB');
+                
+                // Also show what depth will be used based on game phase
+                import('../workers/marseillais-engine-v2.js').then(engine => {
+                    const state = new engine.GameState();
+                    state.loadFen(targetFen);
+                    const phase = engine.getGamePhase(state);
+                    let baseDepth = effectiveSkill === 1 ? 2 : effectiveSkill === 2 ? 2 : 3;
+                    let depthBoost = phase <= 2 ? 1 : 0;
+                    let effectiveDepth = baseDepth + depthBoost;
+                    console.log('[ContinueGame] Game phase:', phase, '(depth boost only at phase <= 2)');
+                    console.log('[ContinueGame] Effective search depth:', effectiveDepth, depthBoost > 0 ? `(base ${baseDepth} + boost ${depthBoost})` : `(base ${baseDepth})`);
+                }).catch(() => {});
+                
+                return true;
+            } catch (e) {
+                console.error('[ContinueGame] Failed:', e);
+                return false;
+            }
+        };
+        
+        // Also expose __analyzePosition for testing engine on current board
+        window.__analyzePosition = async (skill = 3) => {
+            try {
+                const engine = await import('../workers/marseillais-engine-v2.js');
+                const currentFen = chess.chessGame.fen();
+                const state = new engine.GameState();
+                state.loadFen(currentFen);
+                
+                const phase = engine.getGamePhase(state);
+                const isEndgame = engine.isEndgame(state);
+                
+                // Calculate depth exactly as worker does
+                let baseDepth = skill === 1 ? 2 : skill === 2 ? 2 : 3;
+                let depthBoost = phase <= 4 ? 2 : phase <= 6 ? 1 : 0;
+                const effectiveDepth = baseDepth + depthBoost;
+                
+                console.log('='.repeat(60));
+                console.log('[AnalyzePosition] FEN:', currentFen);
+                console.log('[AnalyzePosition] Skill:', skill);
+                console.log('[AnalyzePosition] Game phase:', phase, isEndgame ? '(ENDGAME)' : '(MIDDLEGAME/OPENING)');
+                console.log('[AnalyzePosition] Search depth:', effectiveDepth, `(base ${baseDepth} + boost ${depthBoost})`);
+                console.log('[AnalyzePosition] Eval:', engine.evaluate(state));
+                console.log('[AnalyzePosition] Searching...');
+                
+                const color = chess.chessGame.turn() === 'w' ? engine.WHITE : engine.BLACK;
+                const turn = engine.findBestTurn(state, effectiveDepth, color);
+                
+                if (turn) {
+                    console.log('[AnalyzePosition] Best turn:', engine.turnToString(state, turn));
+                } else {
+                    console.log('[AnalyzePosition] No legal moves');
+                }
+                console.log('='.repeat(60));
+                
+                return engine.turnToString(state, turn);
+            } catch (e) {
+                console.error('[AnalyzePosition] Failed:', e);
+                return null;
+            }
+        };
+        
+        return () => {
+            delete window.__continueGame;
+            delete window.__analyzePosition;
+        };
+    }, [chess, online, setMode, setSkillLevel, setIsUnbalanced, setPlayerColor, viewIndex]);
 
     // Clock flag -> treat as game over (timeout)
     useEffect(() => {

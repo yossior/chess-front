@@ -16,7 +16,18 @@ const visitRoutes = require("./routes/visit.route");
 // ============================================
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
+
+// Socket.IO configuration for production
+const io = new Server(server, { 
+  cors: { 
+    origin: process.env.CORS_ORIGIN || "*",
+    methods: ["GET", "POST"]
+  },
+  pingTimeout: 30000,      // How long to wait for pong response (30s)
+  pingInterval: 25000,     // How often to ping clients (25s)
+  transports: ['polling', 'websocket'],
+  allowUpgrades: true
+});
 
 // ============================================
 // MIDDLEWARE
