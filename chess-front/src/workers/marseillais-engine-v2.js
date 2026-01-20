@@ -50,7 +50,7 @@ export const WHITE = 1;
 export const BLACK = -1;
 
 // Material values
-// MARSEILLAIS CHESS ADJUSTMENT: Pawns devalued to 80cp because spending a full
+// Pawns devalued to 80cp because spending a full
 // turn (2 moves) to win a pawn while opponent develops is a losing trade
 const PIECE_VALUES = new Int16Array([0, 80, 320, 330, 500, 900, 20000]);
 
@@ -1364,7 +1364,6 @@ export function evaluate(state) {
   
   // =========================================================================
   // PHASE 2: Development (BUFFED - 45cp per piece)
-  // In Marseillais, development is worth MORE than standard chess
   // =========================================================================
   let whiteUndeveloped = 0;
   let blackUndeveloped = 0;
@@ -1381,14 +1380,13 @@ export function evaluate(state) {
   const whiteDeveloped = 4 - whiteUndeveloped;
   const blackDeveloped = 4 - blackUndeveloped;
   
-  // MARSEILLAIS ADJUSTMENT: 60cp per developed piece
+  // 60cp per developed piece
   // Developing 2 pieces in a turn = +120cp, beats grabbing pawn (80cp)
   score += whiteDeveloped * 60;
   score -= blackDeveloped * 60;
   
   // =========================================================================
-  // PHASE 3: Bishop Pair Bonus (+150cp) - very significant in Marseillais
-  // Two bishops can coordinate attacks in a double-move turn (Bc4 Bxf7+)
+  // PHASE 3: Bishop Pair Bonus (+150cp)
   // Losing the pair is costly; removing opponent's pair is valuable
   // This strongly encourages: take their bishop (not knight) when given choice
   // =========================================================================
@@ -1397,7 +1395,6 @@ export function evaluate(state) {
   
   // =========================================================================
   // PHASE 4: Anti-Trading Piece Count Bonus
-  // In Marseillais, more pieces = more double-move threats
   // Each minor/major piece is worth +25cp just for existing (on top of material)
   // This makes even trades bad because you lose the "activity" bonus
   // =========================================================================
@@ -1432,9 +1429,6 @@ export function evaluate(state) {
   
   // =========================================================================
   // PHASE 5b: Pawn Shield - Penalize exposed king diagonals
-  // The f-pawn (f2/f7) is critical for protecting the king from Qh5+/Qxf7# attacks
-  // In Marseillais, this is EXTREMELY dangerous because opponent can Qh5+ Qxf7#
-  // or Bc4 Bxf7+ in a single turn. Penalty must outweigh any pawn capture gain.
   // =========================================================================
   // f2 pawn missing for white (king on e1 or g1) = big penalty
   if (state.whiteKingSq === 95 || state.whiteKingSq === 97) { // e1 or g1
@@ -1461,8 +1455,7 @@ export function evaluate(state) {
   }
   
   // =========================================================================
-  // PHASE 6: Castling and King Safety (CRITICAL in Marseillais Chess)
-  // In double-move chess, king safety is paramount - opponent can attack twice!
+  // PHASE 6: Castling and King Safety
   // =========================================================================
   
   // Bonus for still having castling rights (can castle later)
@@ -1549,7 +1542,7 @@ export function evaluate(state) {
   }
   
   // =========================================================================
-  // PHASE 9: ANTI-TRADE PENALTY (Critical for Marseillais)
+  // PHASE 9: ANTI-TRADE PENALTY 
   // If you've traded pieces while still undeveloped, you've wasted tempo
   // Count total minor+major pieces - if below starting count while undeveloped, penalty
   // =========================================================================
@@ -2085,7 +2078,6 @@ function scoreFirstMove(state, move) {
   
   // ENABLE-CAPTURE DETECTION: If this move enables a high-value capture on move 2
   // Check what pieces can be captured from the destination square
-  // This is critical for double-move tactics like Nc5 Nxa4 winning a rook
   if (captured === 0 && piece >= W_KNIGHT && piece <= W_QUEEN) {
     const board = state.board;
     const color = board[from] > 0 ? WHITE : BLACK;
@@ -2168,7 +2160,6 @@ function scoreFirstMove(state, move) {
   }
   
   // PAWN ENABLE-CAPTURE: Check if a pawn push enables a capture on the next move
-  // This is key for tactics like b5 bxa4 winning material
   if (captured === 0 && piece === W_PAWN) {
     const board = state.board;
     const color = board[from] > 0 ? WHITE : BLACK;
@@ -2469,7 +2460,7 @@ function scoreTurn(state, turn) {
     
     // CASTLING: Very strong bonus - castling is almost always good
     if (flags === FLAG_CASTLE) {
-      score += 8000; // Very high priority - king safety is critical in Marseillais
+      score += 8000; // Very high priority - king safety is critical
     }
     
     // KING MOVES WITHOUT CASTLING: Heavy penalty for losing castling rights
@@ -2579,10 +2570,7 @@ function ttStore(hash, depth, score, flag) {
  * A piece is "hanging" if:
  * 1. It's attacked and not defended
  * 2. It's attacked by a less valuable piece (bad trade)
- * 3. It CAN BE attacked by a pawn advance + capture (Marseillais key tactic!)
- * 
- * In double-move chess, the opponent can advance a pawn AND capture in one turn,
- * so pieces that are "one pawn push away" from being captured are in danger.
+ * 3. It CAN BE attacked by a pawn advance + capture
  */
 function getHangingPiecePenalty(state, color) {
   const board = state.board;
@@ -2618,14 +2606,10 @@ function getHangingPiecePenalty(state, color) {
       }
     }
     
-    // MARSEILLAIS SPECIAL: Check if piece can be captured by pawn advance + capture
-    // This is the key tactic - opponent plays pawn push, then pawn captures
-    // Example: Knight on f6, pawn on e4 -> e5 exf6 wins the knight
-    // Example: Knight on c6, pawn on d4 -> d5 dxc6 wins the knight
+    // Check if piece can be captured by pawn advance + capture
     if (pieceType >= W_KNIGHT) { // Only check for pieces, not pawns
       // To find threatening pawns, look at squares where a pawn WOULD attack us from
       // White pawns attack UPWARD (toward lower mailbox indices)
-      // So a white pawn attacks f6 from e5 or g5 (which are HIGHER mailbox indices than f6)
       // We look at attackFromSq = sq + 10 ± 1 for white, sq - 10 ± 1 for black
       const pawnAttackFromOffset = opponent === WHITE ? 10 : -10;
       const pawnMoveDir = opponent === WHITE ? -10 : 10; // Direction pawns actually move
